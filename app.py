@@ -16,9 +16,6 @@ import feedparser
 import streamlit as st
 from bs4 import BeautifulSoup
 
-# ==========================================
-# CONFIGURACIÓN INICIAL Y ZONAS HORARIAS
-# ==========================================
 ET_TZ = ZoneInfo("America/New_York")
 COL_TZ = ZoneInfo("America/Bogota")
 DB_PATH = "alertas_bolsa.db"
@@ -127,19 +124,10 @@ def obtener_noticias_db(limit=150):
     return rows
 
 def cargar_config():
-    # Lee primero desde los Secrets privados de Streamlit Cloud si existen
-    gmail_secret = ""
-    pass_secret = ""
-    try:
-        gmail_secret = st.secrets.get("GMAIL_USER", "")
-        pass_secret = st.secrets.get("GMAIL_PASS", "")
-    except Exception:
-        pass
-
     base = {
-        "gmail_user": gmail_secret,
-        "gmail_pass": pass_secret,
-        "email_dest": gmail_secret,
+        "gmail_user": "",
+        "gmail_pass": "",
+        "email_dest": "",
         "tickers": DEFAULT_TICKERS,
         "activo": True,
         "solo_pre_y_regular": True
@@ -233,32 +221,21 @@ def enviar_correo_alerta(cfg, item, es_prueba=False):
         msg.attach(MIMEText(html, "html"))
 
         with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as server:
-        server.ehlo()
-        server.starttls()
-        server.ehlo()
-        server.login(user, pwd)
-        server.sendmail(user, dest, msg.as_string())
-    return True, "Correo enviado correctamente"
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(user, pwd)
+            server.sendmail(user, dest, msg.as_string())
+        return True, "Correo enviado correctamente"
     except Exception as e:
         return False, str(e)
-
-def obtener_cik_map():
-    try:
-        r = requests.get("https://www.sec.gov/files/company_tickers.json", headers=HEADERS_SEC, timeout=10)
-        if r.status_code == 200:
-            data = r.json()
-            return {v["ticker"].upper(): str(v["cik_str"]).zfill(10) for v in data.values()}
-    except Exception:
-        pass
-    return {}
-
-CIK_MAP = obtener_cik_map()
 
 def escanear_yahoo_rss(ticker):
     resultados = []
     url = f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={ticker}&region=US&lang=en-US"
     try:
-        feed = feedparser.parse(url)
+        r = requests.get(url, headers=HEADERS_WEB, timeout=6)
+        feed = feedparser.parse(r.text)
         for entry in feed.entries[:8]:
             titulo = entry.get("title", "").strip()
             link = entry.get("link", "").strip()
@@ -273,7 +250,7 @@ def escanear_finviz(ticker):
     resultados = []
     url = f"https://finviz.com/quote.ashx?t={ticker}"
     try:
-        r = requests.get(url, headers=HEADERS_WEB, timeout=8)
+        r = requests.get(url, headers=HEADERS_WEB, timeout=6)
         if r.status_code == 200:
             soup = BeautifulSoup(r.text, "html.parser")
             tabla = soup.find("table", id="news-table")
@@ -291,14 +268,11 @@ def escanear_finviz(ticker):
         pass
     return resultados
 
-def escanear_sec_8k(ticker):
+def escanear_sec_rss(ticker):
     resultados = []
-    cik = CIK_MAP.get(ticker.upper())
-    if not cik:
-        return resultados
-    url = f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}&type=8-K&owner=exclude&count=3&output=atom"
+    url = f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&CIK={ticker}&type=8-K&company=&dateb=&owner=include&start=0&count=5&output=atom"
     try:
-        r = requests.get(url, headers=HEADERS_SEC, timeout=8)
+        r = requests.get(url, headers=HEADERS_SEC, timeout=6)
         if r.status_code == 200:
             feed = feedparser.parse(r.text)
             for entry in feed.entries[:2]:
@@ -313,7 +287,7 @@ def escanear_sec_8k(ticker):
 def consultar_optionslam(ticker):
     url = f"https://www.optionslam.com/earnings/stocks/{ticker}"
     try:
-        r = requests.get(url, headers=HEADERS_WEB, timeout=8)
+        r = requests.get(url, headers=HEADERS_WEB, timeout=6)
         if r.status_code == 200:
             texto = BeautifulSoup(r.text, "html.parser").get_text(" ", strip=True)
             match_fecha = re.search(r"Next Earnings Date[:\s]+([A-Za-z0-9,\s\-]+)", texto)
@@ -326,6 +300,7 @@ def consultar_optionslam(ticker):
     return {"fecha": "Consultar", "move": "N/D", "url": url}
 
 def ciclo_monitoreo():
+    time.sleep(3)
     while True:
         cfg = cargar_config()
         if cfg.get("activo", True):
@@ -336,7 +311,7 @@ def ciclo_monitoreo():
                 noticias_brutas = []
                 noticias_brutas.extend(escanear_yahoo_rss(tk))
                 noticias_brutas.extend(escanear_finviz(tk))
-                noticias_brutas.extend(escanear_sec_8k(tk))
+                noticias_brutas.extend(escanear_sec_rss(tk))
 
                 for etiqueta_tk, titulo, fuente, url in noticias_brutas:
                     impacto, direccion = clasificar_noticia(titulo, fuente)
@@ -364,7 +339,7 @@ def ciclo_monitoreo():
                         ok, _ = enviar_correo_alerta(cfg, item)
                         if ok:
                             marcar_email_enviado(id_hash)
-                time.sleep(0.4)
+                time.sleep(0.3)
         time.sleep(25)
 
 @st.cache_resource
@@ -476,4 +451,4 @@ for n in noticias:
         st.caption(f"Fuente: {n['fuente']}")
 
 if mostradas == 0:
-    st.warning("Escaneando fuentes en segundo plano... Espera 20 segundos y haz clic en 'Actualizar vista' para ver las primeras noticias cargadas.")
+    st.warning("Escaneando fuentes en segundo plano... Espera 15 segundos y haz clic en 'Actualizar vista' para ver las primeras noticias cargadas.")
