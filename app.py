@@ -232,10 +232,13 @@ def enviar_correo_alerta(cfg, item, es_prueba=False):
         """
         msg.attach(MIMEText(html, "html"))
 
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=15) as server:
-            server.login(user, pwd)
-            server.sendmail(user, dest, msg.as_string())
-        return True, "Correo enviado correctamente"
+        with smtplib.SMTP("smtp.gmail.com", 587, timeout=20) as server:
+        server.ehlo()
+        server.starttls()
+        server.ehlo()
+        server.login(user, pwd)
+        server.sendmail(user, dest, msg.as_string())
+    return True, "Correo enviado correctamente"
     except Exception as e:
         return False, str(e)
 
